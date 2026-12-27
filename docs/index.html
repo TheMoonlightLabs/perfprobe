@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>perfprobe — Edge & HTTP Latency Profiler</title>
+  <style>
+    :root { --bg:#0b0f17; --card:#131a26; --fg:#e6edf3; --muted:#8b949e; --accent:#38bdf8; --ok:#34d399; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--bg); color:var(--fg); padding:24px; }
+    .wrap { max-width:860px; margin:0 auto; }
+    h1 { color:var(--accent); margin:0 0 6px; font-size:1.6rem; }
+    p.sub { color:var(--muted); margin:0 0 20px; font-size:0.9rem; }
+    .card { background:var(--card); border:1px solid #243044; border-radius:10px; padding:18px; margin-bottom:16px; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    input, select, button { background:#0b0f17; color:var(--fg); border:1px solid #2f3e57; border-radius:6px; padding:9px 12px; font-family:inherit; font-size:0.9rem; }
+    input[type="url"] { flex:1; min-width:260px; }
+    button { background:var(--accent); color:#04101c; font-weight:700; cursor:pointer; border:none; }
+    button:disabled { opacity:0.5; cursor:wait; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-top:14px; }
+    .metric { background:#0b0f17; border:1px solid #1f2b3d; border-radius:8px; padding:12px; }
+    .metric .k { color:var(--muted); font-size:0.75rem; text-transform:uppercase; }
+    .metric .v { font-size:1.25rem; font-weight:700; color:var(--ok); margin-top:4px; }
+    pre { background:#0b0f17; border:1px solid #1f2b3d; border-radius:8px; padding:12px; overflow:auto; font-size:0.82rem; color:#c9d1d9; }
+    a { color:var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>perfprobe v0.2.0</h1>
+    <p class="sub">Zero-dep HTTP &amp; Edge Latency Profiler — Cold-hit vs warm p50/p95/p99, throughput &amp; header audit. <a href="https://github.com/TheMoonlightLabs/perfprobe">GitHub Repo + Python CLI + CF Worker</a></p>
+
+    <div class="card">
+      <div class="row">
+        <input id="url" type="url" value="https://themoonlightlabs.github.io/perfprobe/" placeholder="https://..." />
+        <select id="count">
+          <option value="5">5 reqs</option>
+          <option value="10" selected>10 reqs</option>
+          <option value="20">20 reqs</option>
+        </select>
+        <button id="run">Run Live Probe</button>
+      </div>
+      <div class="grid" id="metrics">
+        <div class="metric"><div class="k">Cold Hit</div><div class="v" id="m-cold">—</div></div>
+        <div class="metric"><div class="k">p50</div><div class="v" id="m-p50">—</div></div>
+        <div class="metric"><div class="k">p95</div><div class="v" id="m-p95">—</div></div>
+        <div class="metric"><div class="k">p99</div><div class="v" id="m-p99">—</div></div>
+        <div class="metric"><div class="k">Avg Bytes</div><div class="v" id="m-bytes">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="color:var(--muted);font-size:0.8rem;margin-bottom:8px;">JSON Benchmark Report</div>
+      <pre id="out">Click "Run Live Probe" to benchmark any CORS-enabled public HTTPS endpoint.</pre>
+    </div>
+  </div>
+  <script>
+    function pct(sorted, p) {
+      if (!sorted.length) return 0;
+      if (sorted.length === 1) return sorted[0];
+      const k = (sorted.length - 1) * (p / 100);
+      const f = Math.floor(k), c = Math.ceil(k);
+      return f === c ? sorted[f] : sorted[f] * (c - k) + sorted[c] * (k - f);
+    }
+    document.getElementById("run").addEventListener("click", async () => {
+      const btn = document.getElementById("run");
+      const url = document.getElementById("url").value.trim();
+      const n = Number(document.getElementById("count").value) || 10;
+      btn.disabled = true;
+      document.getElementById("out").textContent = "Probing " + url + "...";
+      const times = [];
+      let bytes = 0, statuses = {};
+      for (let i = 0; i < n; i++) {
+        const sep = url.includes("?") ? "&" : "?";
+        const t0 = performance.now();
+        try {
+          const r = await fetch(url + sep + "_pp=" + Date.now() + "_" + i, { cache: "no-store" });
+          const buf = await r.arrayBuffer();
+          times.push(performance.now() - t0);
+          bytes += buf.byteLength;
+          statuses[r.status] = (statuses[r.status] || 0) + 1;
+        } catch (e) {
+          times.push(performance.now() - t0);
+          statuses[0] = (statuses[0] || 0) + 1;
+        }
+      }
+      const cold = times[0] || 0;
+      const sorted = [...times].sort((a, b) => a - b);
+      const p50 = pct(sorted, 50), p95 = pct(sorted, 95), p99 = pct(sorted, 99);
+      const avgBytes = Math.round(bytes / n);
+      document.getElementById("m-cold").textContent = cold.toFixed(1) + " ms";
+      document.getElementById("m-p50").textContent = p50.toFixed(1) + " ms";
+      document.getElementById("m-p95").textContent = p95.toFixed(1) + " ms";
+      document.getElementById("m-p99").textContent = p99.toFixed(1) + " ms";
+      document.getElementById("m-bytes").textContent = avgBytes + " B";
+      document.getElementById("out").textContent = JSON.stringify({
+        url, requests: n, cold_hit_ms: +cold.toFixed(2),
+        latency_ms: { min: +sorted[0].toFixed(2), p50: +p50.toFixed(2), p95: +p95.toFixed(2), p99: +p99.toFixed(2), max: +sorted[sorted.length - 1].toFixed(2) },
+        avg_payload_bytes: avgBytes, statuses
+      }, null, 2);
+      btn.disabled = false;
+    });
+  </script>
+</body>
+</html>
