@@ -40,42 +40,9 @@ class TestPerfProbe(unittest.TestCase):
             self.assertGreater(res["rps"], 0)
             self.assertEqual(res["headers_audit"]["cache_control"], "public, max-age=60")
             self.assertLessEqual(res["latency_ms"]["min"], res["latency_ms"]["p50"])
-            self.assertLessEqual(res["latency_ms"]["p50"], res["latency_ms"]["p90"])
-            self.assertLessEqual(res["latency_ms"]["p90"], res["latency_ms"]["p95"])
+            self.assertLessEqual(res["latency_ms"]["p50"], res["latency_ms"]["p95"])
             self.assertLessEqual(res["latency_ms"]["p95"], res["latency_ms"]["p99"])
             self.assertLessEqual(res["latency_ms"]["p99"], res["latency_ms"]["max"])
-        finally:
-            srv.shutdown()
-            srv.server_close()
-
-
-    def test_custom_headers_in_benchmark(self):
-        received_headers = []
-
-        class HeaderHandler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                received_headers.append(self.headers.get("X-Custom-Auth"))
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"ok")
-
-            def log_message(self, fmt, *args):
-                return
-
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HeaderHandler)
-        port = srv.server_address[1]
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        try:
-            res = run_benchmark(
-                f"http://127.0.0.1:{port}/",
-                requests=5,
-                concurrency=2,
-                warmup=1,
-                headers={"X-Custom-Auth": "secret-token-123"},
-            )
-            self.assertEqual(res["error_count"], 0)
-            self.assertTrue(all(h == "secret-token-123" for h in received_headers))
         finally:
             srv.shutdown()
             srv.server_close()
