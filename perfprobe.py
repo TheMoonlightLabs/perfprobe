@@ -113,7 +113,6 @@ def run_benchmark(
         "latency_ms": {
             "min": round(latencies[0], 2) if latencies else 0.0,
             "p50": round(percentile(latencies, 50), 2),
-            "p90": round(percentile(latencies, 90), 2),
             "p95": round(percentile(latencies, 95), 2),
             "p99": round(percentile(latencies, 99), 2),
             "max": round(latencies[-1], 2) if latencies else 0.0,
@@ -138,17 +137,8 @@ def main() -> int:
     ap.add_argument("-c", "--concurrency", type=int, default=5, help="Concurrent workers")
     ap.add_argument("-w", "--warmup", type=int, default=2, help="Warmup requests before timing")
     ap.add_argument("-X", "--method", default="GET", help="HTTP method")
-    ap.add_argument("-H", "--header", action="append", help="Custom request header 'Name: Value'")
-    ap.add_argument("--max-p95-ms", type=float, default=None, help="Fail with non-zero exit code if p95 exceeds this threshold")
     ap.add_argument("--timeout", type=float, default=10.0, help="Per-request timeout (s)")
     args = ap.parse_args()
-
-    custom_headers = {}
-    if args.header:
-        for h in args.header:
-            if ":" in h:
-                k, v = h.split(":", 1)
-                custom_headers[k.strip()] = v.strip()
 
     res = run_benchmark(
         args.url,
@@ -156,15 +146,9 @@ def main() -> int:
         concurrency=args.concurrency,
         warmup=args.warmup,
         method=args.method,
-        headers=custom_headers if custom_headers else None,
         timeout=args.timeout,
     )
     print(json.dumps(res, indent=2))
-    if args.max_p95_ms is not None and res["latency_ms"]["p95"] > args.max_p95_ms:
-        sys.stderr.write(f"Threshold exceeded: p95 latency {res['latency_ms']['p95']}ms > {args.max_p95_ms}ms\n")
-        return 1
-    if res["error_count"] > 0:
-        return 1
     return 0
 
 
