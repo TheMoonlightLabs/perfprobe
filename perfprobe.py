@@ -50,8 +50,12 @@ def probe_once(
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return (dt_ms, resp.status, len(data), resp_headers, None)
     except urllib.error.HTTPError as e:
+        try:
+            data = e.read()
+        finally:
+            e.close()
         dt_ms = (time.perf_counter() - t0) * 1000.0
-        return (dt_ms, e.code, 0, {k.lower(): v for k, v in e.headers.items()}, f"HTTP {e.code}")
+        return (dt_ms, e.code, len(data), {k.lower(): v for k, v in e.headers.items()}, f"HTTP {e.code}")
     except Exception as e:
         dt_ms = (time.perf_counter() - t0) * 1000.0
         return (dt_ms, 0, 0, {}, str(e))
