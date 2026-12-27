@@ -22,22 +22,32 @@ const ROOT_BODY = JSON.stringify({
   },
 });
 
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB cap to prevent OOM DoS
+const FETCH_TIMEOUT_MS = 5000;
+
 function isPublicHttpsUrl(raw) {
   try {
     const u = new URL(raw);
     if (u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
+    if (u.username || u.password) return false;
+    if (u.port !== "" && u.port !== "443") return false;
+    const h = u.hostname.toLowerCase().replace(/\.+$/, "");
     if (
+      !h ||
       h === "localhost" ||
+      h.endsWith(".localhost") ||
       h.endsWith(".local") ||
       h.endsWith(".internal") ||
+      /^0\./.test(h) ||
       /^127\./.test(h) ||
       /^10\./.test(h) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
       /^192\.168\./.test(h) ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
       /^169\.254\./.test(h) ||
       h === "::1" ||
-      h.startsWith("[")
+      h.startsWith("[") ||
+      /^\d+$/.test(h)
     ) {
       return false;
     }
@@ -45,6 +55,26 @@ function isPublicHttpsUrl(raw) {
   } catch {
     return false;
   }
+}
+
+async function readBoundedBytes(resp, maxBytes = MAX_BODY_BYTES) {
+  if (!resp.body) return 0;
+  const reader = resp.body.getReader();
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value ? value.byteLength : 0;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return maxBytes;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return total;
 }
 
 function percentile(sorted, p) {
@@ -105,12 +135,16 @@ export default {
       for (let i = 0; i < count; i++) {
         const s = performance.now();
         try {
-          const resp = await fetch(target, { method: "GET", redirect: "manual" });
-          const buf = await resp.arrayBuffer();
+          const resp = await fetch(target, {
+            method: "GET",
+            redirect: "manual",
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
+          const bytes = await readBoundedBytes(resp, MAX_BODY_BYTES);
           const dt = performance.now() - s;
           latencies.push(dt);
           statuses[resp.status] = (statuses[resp.status] || 0) + 1;
-          totalBytes += buf.byteLength;
+          totalBytes += bytes;
           sampleHeaders = {
             content_encoding: resp.headers.get("content-encoding") || "none",
             cache_control: resp.headers.get("cache-control") || "none",
