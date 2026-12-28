@@ -47,6 +47,34 @@ class TestPerfProbe(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_http_error_reads_payload_and_closes(self):
+        import http.server
+
+        class ErrHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'{"error":"bad_gw"}'
+                self.send_response(502)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), ErrHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            res = run_benchmark(f"http://127.0.0.1:{port}/", requests=3, concurrency=1)
+            self.assertEqual(res["statuses"], {502: 3})
+            self.assertEqual(res["error_count"], 3)
+            self.assertEqual(res["avg_payload_bytes"], 18)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
